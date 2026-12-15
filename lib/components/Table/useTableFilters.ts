@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigation, useSearchParams } from 'react-router';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { IDLE_NAVIGATION, UNSAFE_DataRouterNavigationContext, useLocation, useSearchParams } from 'react-router';
 import { mapObjectToSearchParams } from '../../utils/search-params.js';
 import type { BaseFilters } from './utils.js';
 import { applyFiltersChange } from './utils.js';
@@ -16,7 +16,8 @@ type Params<F extends BaseFilters> = {
 export function useTableFilters<F extends BaseFilters>({ initialFilters, defaultFilters, ns }: Params<F>) {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const navigation = useNavigation();
+  // useNavigation rzuca poza routerem danych (MemoryRouter, BrowserRouter) - tam nawigacja jest zawsze bezczynna
+  const navigation = useContext(UNSAFE_DataRouterNavigationContext)?.navigation ?? IDLE_NAVIGATION;
   const [filters, setFilters] = useState(initialFilters);
   const search = searchParams.toString();
 

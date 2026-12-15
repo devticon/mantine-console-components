@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mountTableFilters } from '../../../test/harness.js';
+import { mountDeclarative, mountTableFilters } from '../../../test/harness.js';
 
 const q = (value: string) => ({ q: value });
 
@@ -269,5 +269,47 @@ describe('useTableFilters', () => {
       expect(t.url()).toBe('/orders?page=1&perPage=25');
       expect(t.result.current.filters).toEqual({ q: '', status: null, page: 1, perPage: 25 });
     });
+  });
+});
+
+describe.each(['memory', 'browser'] as const)('useTableFilters w routerze bez danych (%s)', kind => {
+  it('nie rzuca i zapisuje filtry w URL z resetem strony', async () => {
+    const t = mountDeclarative({ kind, entry: '/orders?page=3' });
+    expect(t.result.current.filters.page).toBe(3);
+
+    await t.run(() => t.result.current.handleFiltersChange({ status: 'paid' }));
+
+    expect(t.result.current.filters).toMatchObject({ status: 'paid', page: 1 });
+    expect(t.url()).toBe('/orders?status=paid&page=1&perPage=25');
+  });
+
+  it('zapis z opóźnieniem trafia do URL po sekundzie, a odmontowanie go anuluje', async () => {
+    const t = mountDeclarative({ kind });
+
+    await t.run(() => t.result.current.handleFiltersChange(q('abc'), true));
+    await t.advance(999);
+    expect(t.url()).toBe('/orders');
+    await t.advance(1);
+    expect(t.url()).toBe('/orders?q=abc&page=1&perPage=25');
+
+    await t.run(() => t.result.current.handleFiltersChange(q('abcd'), true));
+    await t.run(() => t.navigate.current('/other'));
+    await t.advance(1000);
+    expect(t.url()).toBe('/other');
+  });
+
+  it('Wstecz i nawigacja z zewnątrz synchronizują filtry i anulują zapis', async () => {
+    const t = mountDeclarative({ kind });
+
+    await t.run(() => t.result.current.handleFiltersChange({ status: 'paid' }));
+    await t.goBack();
+    expect(t.url()).toBe('/orders');
+    expect(t.result.current.filters.status).toBeNull();
+
+    await t.run(() => t.result.current.handleFiltersChange(q('abc'), true));
+    await t.run(() => t.navigate.current('/orders?status=open'));
+    await t.advance(1000);
+    expect(t.url()).toBe('/orders?status=open');
+    expect(t.result.current.filters).toMatchObject({ q: '', status: 'open' });
   });
 });
