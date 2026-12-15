@@ -32,13 +32,26 @@ export function parseFilters(searchParams: URLSearchParams): Filters {
 
 type Hold = { match: (url: URL) => boolean; promise: Promise<void> };
 
+type Hook = ReturnType<typeof useTableFilters<Filters>>;
+
 export function mountTableFilters({
   entry = '/orders',
+  basename,
+  ns,
+  parse = parseFilters,
+  defaults = defaultFilters,
   renderUi,
-}: { entry?: string; renderUi?: (hook: ReturnType<typeof useTableFilters<Filters>>) => ReactNode } = {}) {
+}: {
+  entry?: string;
+  basename?: string;
+  ns?: string;
+  parse?: (searchParams: URLSearchParams) => Filters;
+  defaults?: Filters;
+  renderUi?: (hook: Hook) => ReactNode;
+} = {}) {
   const holds: Hold[] = [];
   const loads: string[] = [];
-  const result = {} as { current: ReturnType<typeof useTableFilters<Filters>> };
+  const result = {} as { current: Hook };
 
   const hold = (match: (url: URL) => boolean) => {
     let release!: () => void;
@@ -56,8 +69,8 @@ export function mountTableFilters({
 
   function Orders() {
     const [searchParams] = useSearchParams();
-    const initialFilters = useMemo(() => parseFilters(searchParams), [searchParams]);
-    const hook = useTableFilters<Filters>({ initialFilters, defaultFilters });
+    const initialFilters = useMemo(() => parse(searchParams), [searchParams]);
+    const hook = useTableFilters<Filters>({ initialFilters, defaultFilters: defaults, ns });
     result.current = hook;
     return <div data-testid="orders">{renderUi ? renderUi(hook) : hook.filters.q}</div>;
   }
@@ -65,9 +78,10 @@ export function mountTableFilters({
   const router = createMemoryRouter(
     [
       { path: '/orders', element: <Orders />, loader, HydrateFallback: () => null },
+      { path: '/customers/:id/orders', element: <Orders />, loader, HydrateFallback: () => null },
       { path: '/other', element: <div data-testid="other">other</div>, loader },
     ],
-    { initialEntries: [entry] },
+    { initialEntries: [entry], basename },
   );
 
   const view = render(
@@ -119,6 +133,7 @@ export function mountDeclarative({ kind, entry = '/orders' }: { kind: 'memory' |
         <Probe />
         <Routes>
           <Route path="/orders" element={<Orders />} />
+          <Route path="/customers/:id/orders" element={<Orders />} />
           <Route path="/other" element={<div data-testid="other" />} />
         </Routes>
       </Router>
