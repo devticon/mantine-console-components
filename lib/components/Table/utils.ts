@@ -1,3 +1,4 @@
+import { getNsField } from '../../utils/hasura.js';
 import type { JsonPrimitive } from '../../utils/search-params.js';
 import { isArray, isEmpty, isEqual, isNil, keys, union } from 'lodash-es';
 import type { Props as TableFilterProps } from './TableFilter.js';
@@ -43,4 +44,24 @@ export function areFiltersEqual(a: BaseFilters, b: BaseFilters) {
       return isEqual(val1, val2);
     }
   });
+}
+
+const isBlank = (value: unknown) => isNil(value) || value === '' || (isArray(value) && isEmpty(value));
+
+function isSameFilterValue(a: unknown, b: unknown) {
+  return (isBlank(a) && isBlank(b)) || isEqual(a, b);
+}
+
+// Zmiana kryteriów (nie samej strony, liczby wierszy ani sortowania) wraca na pierwszą stronę.
+export function applyFiltersChange<F extends BaseFilters>(current: F, partial: Partial<F>, ns?: string): F {
+  const pageKey = getNsField('page', ns);
+  const keptKeys = [pageKey, getNsField('perPage', ns), getNsField('orderBy', ns), getNsField('orderDir', ns)];
+  const next = { ...current, ...partial };
+
+  const criteriaChanged = Object.keys(partial).some(
+    key => !keptKeys.includes(key) && !isSameFilterValue(current[key], next[key]),
+  );
+  const pageChanged = pageKey in partial && !isSameFilterValue(current[pageKey], partial[pageKey]);
+
+  return criteriaChanged && !pageChanged && pageKey in current ? { ...next, [pageKey]: 1 } : next;
 }

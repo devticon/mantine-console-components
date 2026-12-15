@@ -12,6 +12,6 @@
     "outDir": "./dist",
     "jsx": "react-jsx"
   },
-  "exclude": ["node_modules"],
+  "exclude": ["node_modules", "lib/**/*.test.ts", "lib/**/*.test.tsx"],
   "include": ["lib"]
 }
