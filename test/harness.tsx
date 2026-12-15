@@ -2,7 +2,7 @@ import { MantineProvider } from '@mantine/core';
 import { act, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
-import type { NavigateFunction } from 'react-router';
+import type { NavigateFunction, ShouldRevalidateFunction } from 'react-router';
 import {
   BrowserRouter,
   createMemoryRouter,
@@ -38,6 +38,7 @@ export function mountTableFilters({
   entry = '/orders',
   basename,
   ns,
+  shouldRevalidate,
   parse = parseFilters,
   defaults = defaultFilters,
   renderUi,
@@ -45,6 +46,7 @@ export function mountTableFilters({
   entry?: string;
   basename?: string;
   ns?: string;
+  shouldRevalidate?: ShouldRevalidateFunction;
   parse?: (searchParams: URLSearchParams) => Filters;
   defaults?: Filters;
   renderUi?: (hook: Hook) => ReactNode;
@@ -77,7 +79,7 @@ export function mountTableFilters({
 
   const router = createMemoryRouter(
     [
-      { path: '/orders', element: <Orders />, loader, HydrateFallback: () => null },
+      { path: '/orders', element: <Orders />, loader, shouldRevalidate, HydrateFallback: () => null },
       { path: '/customers/:id/orders', element: <Orders />, loader, HydrateFallback: () => null },
       { path: '/other', element: <div data-testid="other">other</div>, loader },
     ],

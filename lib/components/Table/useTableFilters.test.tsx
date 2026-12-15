@@ -356,19 +356,64 @@ describe('useTableFilters: nawigacja w toku i zmiana trasy', () => {
     expect(t.result.current.filters.q).toBe('');
   });
 
-  it('nawigacja z zewnątrz na aktualny URL przerywa wolny własny zapis: UI wraca do URL, zapis przepada', async () => {
+  describe.each([
+    ['szybki loader', undefined],
+    ['powrót bez rewalidacji', ({ nextUrl }: { nextUrl: URL }) => nextUrl.search !== ''],
+  ])('powrót na bieżący URL w trakcie wolnego własnego zapisu (%s)', (_name, shouldRevalidate) => {
+    it('anuluje zapis i odtwarza kontrolki z URL, a stary loader niczego nie zmienia', async () => {
+      const t = mountTableFilters({ shouldRevalidate });
+      await t.ready();
+      const release = t.hold(url => url.searchParams.get('status') === 'paid');
+
+      await t.run(() => t.result.current.handleFiltersChange({ status: 'paid' }));
+      await t.run(() => t.result.current.handleFiltersChange(q('abc'), true));
+      await t.run(() => t.router.navigate('/orders'));
+
+      expect(t.router.state.navigation.state).toBe('idle');
+      expect(t.url()).toBe('/orders');
+      expect(t.result.current.filters).toMatchObject({ q: '', status: null });
+
+      const key = t.router.state.location.key;
+      await t.run(release);
+      await t.advance(1000);
+
+      expect(t.router.state.location.key).toBe(key);
+      expect(t.url()).toBe('/orders');
+      expect(t.result.current.filters).toMatchObject({ q: '', status: null });
+    });
+  });
+
+  it('edycja rozpoczęta po anulowaniu przez nawigację w toku nie jest nadpisywana po jej zakończeniu', async () => {
     const t = mountTableFilters();
     await t.ready();
-    const release = t.hold(url => url.searchParams.get('status') === 'paid');
+    const releasePaid = t.hold(url => url.searchParams.get('status') === 'paid');
+    const releaseBack = t.hold(url => url.pathname === '/orders' && url.search === '');
 
     await t.run(() => t.result.current.handleFiltersChange({ status: 'paid' }));
     await t.run(() => t.result.current.handleFiltersChange(q('abc'), true));
     await t.run(() => void t.router.navigate('/orders'));
-    await t.run(release);
-    await t.advance(1000);
+    await t.run(() => t.result.current.handleFiltersChange(q('x'), true));
+    await t.run(releaseBack);
+    await t.run(releasePaid);
 
-    expect(t.url()).toBe('/orders');
-    expect(t.result.current.filters).toMatchObject({ q: '', status: null });
+    expect(t.result.current.filters.q).toBe('x');
+
+    await t.advance(1000);
+    expect(t.url()).toContain('q=x');
+    expect(t.result.current.filters.q).toBe('x');
+  });
+
+  it('odświeżenie danych pod tym samym adresem nie gubi szkicu ani zapisu', async () => {
+    const t = mountTableFilters();
+    await t.ready();
+
+    await t.run(() => t.result.current.handleFiltersChange(q('abc'), true));
+    await t.run(() => t.router.revalidate());
+    expect(t.result.current.filters.q).toBe('abc');
+
+    await t.advance(1000);
+    expect(t.url()).toBe('/orders?q=abc&page=1&perPage=25');
+    expect(t.result.current.filters.q).toBe('abc');
   });
 
   it('nawigacja na ten sam URL bez własnego zapisu nie anuluje zapisu', async () => {

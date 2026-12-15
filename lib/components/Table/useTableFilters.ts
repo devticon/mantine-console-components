@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { Navigation } from 'react-router';
+import type { Navigation, RouterState } from 'react-router';
 import { UNSAFE_DataRouterContext, useLocation, useSearchParams } from 'react-router';
 import { mapObjectToSearchParams } from '../../utils/search-params.js';
 import type { BaseFilters } from './utils.js';
@@ -20,22 +20,9 @@ type Params<F extends BaseFilters> = {
 
 export function useTableFilters<F extends BaseFilters>({ initialFilters, defaultFilters, ns }: Params<F>) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const location = useLocation();
-  // useNavigation rzuca poza routerem danych (MemoryRouter, BrowserRouter), a kontekst nawigacji dodano dopiero w 8.4 -
-  // stan nawigacji czytamy więc wprost z routera (UNSAFE_DataRouterContext istnieje w całym ^8.0.0)
-  const router = useContext(UNSAFE_DataRouterContext)?.router;
-  const subscribe = useCallback(
-    (onChange: () => void) => (router ? router.subscribe(onChange) : noSubscribe()),
-    [router],
-  );
-  const navigation = useSyncExternalStore(
-    subscribe,
-    () => router?.state.navigation ?? IDLE_NAVIGATION,
-    getIdleNavigation,
-  );
-  const [filters, setFilters] = useState(initialFilters);
+  const { pathname } = useLocation();
   const search = searchParams.toString();
-  const pathname = location.pathname;
+  const [filters, setFilters] = useState(initialFilters);
 
   const filtersRef = useRef(filters);
   const initialFiltersRef = useRef(initialFilters);
@@ -44,7 +31,6 @@ export function useTableFilters<F extends BaseFilters>({ initialFilters, default
   const searchRef = useRef(search);
   const seenSearchRef = useRef(search);
   const seenPathnameRef = useRef(pathname);
-  const resyncRef = useRef(false);
   const writtenSearchRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -59,6 +45,57 @@ export function useTableFilters<F extends BaseFilters>({ initialFilters, default
     clearTimeout(timerRef.current);
     timerRef.current = undefined;
   }, []);
+
+  // Nawigacja z zewnątrz w toku (wyjście z listy, link, powrót na bieżący URL), której nie wolno przejąć zapisem.
+  // Własny zapis i rewalidacja bieżącego URL bez własnego zapisu nie przeszkadzają. Pathname nawigacji i lokalizacji
+  // routera mają ten sam układ względem basename.
+  const isExternalNavigation = useCallback(({ navigation, location }: RouterState) => {
+    if (navigation.state === 'idle' || !navigation.location) {
+      return false;
+    }
+
+    const isSameList = navigation.location.pathname === location.pathname;
+    const targetSearch = normalizeSearch(navigation.location.search);
+    const isOwnWrite = isSameList && targetSearch === writtenSearchRef.current;
+    const isRevalidation =
+      isSameList && targetSearch === normalizeSearch(location.search) && writtenSearchRef.current === null;
+
+    return !isOwnWrite && !isRevalidation;
+  }, []);
+
+  const stopOnNavigation = useCallback(
+    (state: RouterState) => {
+      const written = writtenSearchRef.current;
+
+      // nawigacja skończona pod innym adresem niż cel własnego zapisu, także po szybkim powrocie na poprzedni URL
+      const isWriteDropped =
+        state.navigation.state === 'idle' && written !== null && normalizeSearch(state.location.search) !== written;
+
+      if (isWriteDropped || isExternalNavigation(state)) {
+        cancelPendingWrite();
+      }
+    },
+    [cancelPendingWrite, isExternalNavigation],
+  );
+
+  // useNavigation rzuca poza routerem danych (MemoryRouter, BrowserRouter), a kontekst nawigacji dodano dopiero w 8.4 -
+  // stan nawigacji czytamy więc wprost z routera (UNSAFE_DataRouterContext istnieje w całym ^8.0.0)
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      router
+        ? router.subscribe(state => {
+            stopOnNavigation(state);
+            onChange();
+          })
+        : noSubscribe(),
+    [router, stopOnNavigation],
+  );
+  const navigation = useSyncExternalStore(
+    subscribe,
+    () => router?.state.navigation ?? IDLE_NAVIGATION,
+    getIdleNavigation,
+  );
 
   const writeSearchParams = useCallback((next: F) => {
     const params = mapObjectToSearchParams(next);
@@ -77,8 +114,9 @@ export function useTableFilters<F extends BaseFilters>({ initialFilters, default
 
   useEffect(() => cancelPendingWrite, [cancelPendingWrite]);
 
-  // URL lub trasa zmieniły się nie przez ten hook (Wstecz/Dalej, link) - UI bierze filtry z URL, a zaległy zapis przepada.
-  // Zapis własny (writtenSearchRef) zostaje, żeby odpowiedź starszej frazy nie nadpisała nowszej.
+  // Jedno miejsce rozstrzygania po zakończeniu nawigacji. Filtry wracają z zatwierdzonego URL, gdy URL lub trasa
+  // zmieniły się nie przez ten hook albo gdy własny zapis nie został zatwierdzony (przerwany nawigacją z zewnątrz,
+  // także powrotną na ten sam URL). Zapis zatwierdzony zostawia nowszy tekst, jego timer i fokus.
   useEffect(() => {
     if (pathname !== seenPathnameRef.current || search !== seenSearchRef.current) {
       const isOwnWrite = pathname === seenPathnameRef.current && search === writtenSearchRef.current;
@@ -88,7 +126,6 @@ export function useTableFilters<F extends BaseFilters>({ initialFilters, default
       if (!isOwnWrite) {
         cancelPendingWrite();
         writtenSearchRef.current = null;
-        resyncRef.current = false;
         replaceFilters(initialFiltersRef.current);
       }
     }
@@ -98,44 +135,28 @@ export function useTableFilters<F extends BaseFilters>({ initialFilters, default
       navigation.state === 'idle' && (!router || normalizeSearch(router.state.location.search) === search);
 
     if (isSettled) {
+      const written = writtenSearchRef.current;
       writtenSearchRef.current = null;
 
-      if (resyncRef.current) {
-        resyncRef.current = false;
+      if (written !== null && written !== search) {
         replaceFilters(initialFiltersRef.current);
       }
     }
   }, [pathname, search, navigation.state, router, cancelPendingWrite, replaceFilters]);
 
-  // Nawigacja z zewnątrz w toku (wyjście z listy, link, przerwanie wolnego własnego zapisu) nie może zostać przejęta
-  // przez zapis, a po jej zakończeniu UI wraca do URL. Rewalidacja bieżącego URL bez własnego zapisu nie przeszkadza.
-  const target = navigation.state === 'idle' ? undefined : navigation.location;
-  const targetPathname = target?.pathname;
-  const targetSearch = target ? normalizeSearch(target.search) : undefined;
-
-  useEffect(() => {
-    if (targetPathname === undefined || targetSearch === undefined) {
-      return;
-    }
-
-    // pathname nawigacji zawiera basename, a useLocation go nie ma - porównujemy z lokalizacją routera
-    const isSameList = targetPathname === (router?.state.location.pathname ?? pathname);
-    const isOwnWrite = isSameList && targetSearch === writtenSearchRef.current;
-    const isRevalidation = isSameList && targetSearch === search && writtenSearchRef.current === null;
-
-    if (!isOwnWrite && !isRevalidation) {
-      cancelPendingWrite();
+  // edycja po anulowaniu przez nawigację z zewnątrz przejmuje decyzję o filtrach - po jej końcu nie wracamy do URL
+  const adoptEdit = useCallback(() => {
+    if (router && isExternalNavigation(router.state)) {
       writtenSearchRef.current = null;
-      resyncRef.current = true;
     }
-  }, [targetPathname, targetSearch, pathname, search, router, cancelPendingWrite]);
+  }, [router, isExternalNavigation]);
 
   const handleFiltersChange = useCallback(
     (partialFilters: Partial<F>, debounce = false) => {
+      adoptEdit();
       const next = applyFiltersChange(filtersRef.current, partialFilters, ns);
       replaceFilters(next);
       cancelPendingWrite();
-      resyncRef.current = false;
 
       if (debounce) {
         timerRef.current = setTimeout(() => {
@@ -146,15 +167,15 @@ export function useTableFilters<F extends BaseFilters>({ initialFilters, default
         writeSearchParams(next);
       }
     },
-    [ns, replaceFilters, cancelPendingWrite, writeSearchParams],
+    [ns, adoptEdit, replaceFilters, cancelPendingWrite, writeSearchParams],
   );
 
   const handleFiltersReset = useCallback(() => {
+    adoptEdit();
     cancelPendingWrite();
-    resyncRef.current = false;
     replaceFilters(defaultFiltersRef.current);
     writeSearchParams(defaultFiltersRef.current);
-  }, [cancelPendingWrite, replaceFilters, writeSearchParams]);
+  }, [adoptEdit, cancelPendingWrite, replaceFilters, writeSearchParams]);
 
   return {
     filters,
