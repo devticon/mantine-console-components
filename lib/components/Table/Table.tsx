@@ -1,4 +1,4 @@
-import type { TableProps } from '@mantine/core';
+import type { TableProps, TableTrProps } from '@mantine/core';
 import { Box, Checkbox, Table as MantineTable, Text } from '@mantine/core';
 import { differenceBy, unionBy, xorBy } from 'lodash-es';
 import type { Dispatch, ReactElement, ReactNode, SetStateAction } from 'react';
@@ -13,6 +13,8 @@ import type { BaseFilters, BaseItem } from './utils.js';
 
 type Child<T extends BaseItem> = ReactElement<TableColumnProps<T>> | false | null | undefined;
 
+type TableRowProps = Omit<TableTrProps, 'key'> & { [K in `data-${string}`]?: string | number | boolean };
+
 type Props<T extends BaseItem, F extends BaseFilters> = Omit<TableProps, 'data'> & {
   children: Child<T> | Child<T>[] | (Child<T> | Child<T>[])[];
   data: T[];
@@ -24,6 +26,7 @@ type Props<T extends BaseItem, F extends BaseFilters> = Omit<TableProps, 'data'>
   selection?: { selectedRows: T[]; setSelectedRows: Dispatch<SetStateAction<T[]>> };
   withBorder?: boolean;
   additionalRows?: ReactNode;
+  getRowProps?: (row: T) => TableRowProps;
 };
 
 export const Table = <T extends BaseItem, F extends BaseFilters>({
@@ -37,6 +40,7 @@ export const Table = <T extends BaseItem, F extends BaseFilters>({
   selection,
   withBorder,
   additionalRows,
+  getRowProps,
   ...props
 }: Props<T, F>) => {
   const { t } = useTranslation('mantine-console-components');
@@ -93,7 +97,7 @@ export const Table = <T extends BaseItem, F extends BaseFilters>({
           <MantineTable.Tbody>
             {data.length > 0 ? (
               data.map((item, index) => (
-                <MantineTable.Tr key={item.id}>
+                <MantineTable.Tr key={item.id} {...getRowProps?.(item)}>
                   {selection && (
                     <MantineTable.Td>
                       <Checkbox

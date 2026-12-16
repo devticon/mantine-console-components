@@ -40,7 +40,6 @@ export const TablePagination = <F extends BaseFilters>({
 
   const handlePerPageChange = (newPerPage: string | null) => {
     handleFiltersChange?.({
-      [pageKey]: 1,
       [perPageKey]: parseInt(newPerPage || '25'),
     } as Partial<F>);
   };
